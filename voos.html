@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101828">
+<title>Nexo · Central de Voos</title>
+<style>
+:root{--bg:#f3f5f9;--panel:#fff;--ink:#172033;--muted:#667085;--line:#e5e9f0;--navy:#101828;--blue:#315efb;--green:#138a55;--red:#b42318;--amber:#a15c00}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{background:var(--navy);color:white;padding:18px 16px}main{max-width:850px;margin:auto;padding:18px 14px 48px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-weight:900;letter-spacing:.08em}.sub{font-size:11px;color:#c3ccda;margin-top:4px}.back{color:#fff;text-decoration:none;font-size:12px;background:#263247;padding:9px 12px;border-radius:10px}
+h1{font-size:22px;margin:20px 0 6px}.intro{font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 16px}
+.panel,.flight{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:15px;margin:12px 0;box-shadow:0 5px 18px #1018280a}
+label{display:block;font-size:11px;color:var(--muted);font-weight:750;margin:0 0 6px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:white;color:var(--ink)}
+button{border:0;border-radius:10px;padding:12px 14px;font-weight:800;font-size:12px;cursor:pointer}.primary{background:var(--blue);color:white}.secondary{background:#edf1f7;color:#344054}.danger{background:#fff0ef;color:var(--red)}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.primary:disabled{opacity:.45;cursor:not-allowed}
+.status{font-size:11px;color:var(--muted);margin-top:10px;min-height:16px}.listhead{display:flex;align-items:center;justify-content:space-between;margin:22px 2px 8px}.listhead h2{font-size:15px;margin:0}.flighttop{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.number{font-size:19px;font-weight:900}.muted{font-size:11px;color:var(--muted)}.pill{display:inline-block;border-radius:30px;padding:6px 9px;background:#eef2f7;color:#344054;font-size:10px;font-weight:800}.pill.green{background:#e8f7ef;color:var(--green)}.pill.red{background:#fff0ef;color:var(--red)}.pill.amber{background:#fff5df;color:var(--amber)}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:13px}.metric{background:#f7f8fb;border-radius:10px;padding:10px;min-width:0}.metric small{display:block;color:var(--muted);font-size:10px}.metric b{display:block;font-size:13px;margin-top:4px;overflow-wrap:anywhere}.empty{padding:22px;text-align:center;color:var(--muted);font-size:12px;background:#fff;border:1px dashed var(--line);border-radius:14px}
+@media(max-width:520px){.fields{grid-template-columns:1fr}.flighttop{flex-direction:column}.metrics{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header><div class="top"><div><div class="brand">NEXO</div><div class="sub">CENTRAL DE VOOS · CONSULTA INDEPENDENTE</div></div><a class="back" href="./">Voltar ao Nexo</a></div></header>
+<main>
+<h1>Acompanhamento de voos</h1>
+<p class="intro">Consulte o status, horários e informações de chegada. Terminal e portão aparecem somente quando a companhia ou a fonte de dados os disponibiliza. Esta página é separada da operação principal.</p>
+<section class="panel">
+<div class="fields">
+<div><label for="flightNumber">Número do voo</label><input class="field" id="flightNumber" placeholder="Ex.: LA3456" autocomplete="off" autocapitalize="characters"></div>
+<div><label for="flightDate">Data do voo</label><input class="field" id="flightDate" type="date"></div>
+</div>
+<div class="actions"><button class="primary" id="addFlight">Adicionar voo</button><button class="secondary" id="refreshAll">Atualizar todos</button></div>
+<div class="status" id="message" role="status" aria-live="polite">Serviço conectado ao Worker configurado.</div>
+</section>
+<div class="listhead"><h2>Voos acompanhados</h2><span class="muted" id="count">0 voos</span></div>
+<div id="flightList"><div class="empty">Nenhum voo cadastrado. Adicione um número e a data para começar.</div></div>
+<p class="muted">Fonte: Aviationstack via serviço Nexo. A disponibilidade de dados varia conforme o voo, a companhia e o plano contratado.</p>
+</main>
+<script>
+const API="https://nexo-flight-api.marcoslmelgaco.workers.dev";
+const KEY="nexo_standalone_flights_v1";
+const $=id=>document.getElementById(id);
+let flights=[];
+try{flights=JSON.parse(localStorage.getItem(KEY)||"[]");if(!Array.isArray(flights))flights=[]}catch{flights=[]}
+const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-")};
+$("flightDate").value=today();
+const save=()=>localStorage.setItem(KEY,JSON.stringify(flights));
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dateFmt=s=>{if(!s)return "Não informado";const d=new Date(s);return isNaN(d)?"Não informado":d.toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})};
+function statusClass(s){s=(s||"").toLowerCase();if(s.includes("cancel"))return "red";if(s.includes("delay")||s.includes("divert"))return "amber";if(s.includes("land")||s.includes("arriv"))return "green";return ""}
+function statusPt(s){const v=(s||"").toLowerCase();if(v==="scheduled")return "Previsto";if(v==="active")return "Em voo";if(v==="landed")return "Pousou";if(v==="cancelled")return "Cancelado";if(v==="incident")return "Incidente";if(v==="diverted")return "Desviado";return s||"Status indisponível"}
+function render(){
+ $("count").textContent=flights.length+" voo(s)";
+ const root=$("flightList");root.innerHTML="";
+ if(!flights.length){root.innerHTML='<div class="empty">Nenhum voo cadastrado. Adicione um número e a data para começar.</div>';return}
+ flights.forEach((f,i)=>{
+  const card=document.createElement("article");card.className="flight";
+  const d=f.data||null, v=d?.data?.[0]||null, a=v?.arrival||{}, dep=v?.departure||{};
+  card.innerHTML='<div class="flighttop"><div><div class="number">✈ '+esc(f.number)+'</div><div class="muted">'+esc(f.date)+' · '+esc(v?.airline||"Companhia não informada")+'</div></div><span class="pill '+(v?statusClass(v.status):"")+'">'+esc(v?statusPt(v.status):"Aguardando consulta")+'</span></div>'+
+  (v?'<div class="metrics"><div class="metric"><small>Origem</small><b>'+esc(dep.iata||dep.airport||"—")+'</b><small>'+esc(dateFmt(dep.estimated||dep.scheduled))+'</small></div><div class="metric"><small>Chegada</small><b>'+esc(a.iata||a.airport||"—")+'</b><small>'+esc(dateFmt(a.estimated||a.scheduled||a.actual))+'</small></div><div class="metric"><small>Terminal de chegada</small><b>'+esc(a.terminal||"Não informado")+'</b></div><div class="metric"><small>Portão de chegada</small><b>'+esc(a.gate||"Não informado")+'</b></div></div><div class="muted" style="margin-top:10px">Última consulta: '+esc(dateFmt(v.updated_at))+'</div>': '<div class="status">'+esc(f.error||"Ainda não consultado.")+'</div>')+
+  '<div class="actions"><button class="secondary update">Consultar novamente</button><button class="danger remove">Remover</button></div>';
+  card.querySelector(".update").onclick=()=>lookup(i);
+  card.querySelector(".remove").onclick=()=>{flights.splice(i,1);save();render()};
+  root.appendChild(card);
+ });
+}
+async function lookup(i){
+ const f=flights[i];if(!f)return;
+ $("message").textContent="Consultando "+f.number+"…";
+ try{
+  const url=API+"/flight?number="+encodeURIComponent(f.number)+"&date="+encodeURIComponent(f.date);
+  const res=await fetch(url,{headers:{"Accept":"application/json"}});
+  const payload=await res.json().catch(()=>({}));
+  if(!res.ok)throw new Error(payload.error||"Erro HTTP "+res.status);
+  f.data=payload;f.error=payload.count===0?"Nenhum registro encontrado para esse voo e data.":"";f.checkedAt=new Date().toISOString();save();render();
+  $("message").textContent=payload.count===0?"Consulta concluída, mas a fonte não retornou esse voo.":"Consulta concluída.";
+ }catch(e){f.error=e.message||"Falha de conexão";save();render();$("message").textContent="Não foi possível consultar: "+f.error}
+}
+$("addFlight").onclick=()=>{
+ const number=$("flightNumber").value.trim().toUpperCase().replace(/\s/g,""),date=$("flightDate").value;
+ if(!/^[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/.test(number)){alert("Informe um número válido, por exemplo LA3456.");return}
+ if(!date){alert("Informe a data do voo.");return}
+ if(flights.some(f=>f.number===number&&f.date===date)){alert("Esse voo já está cadastrado.");return}
+ flights.push({number,date});save();$("flightNumber").value="";render();lookup(flights.length-1);
+};
+$("refreshAll").onclick=async()=>{if(!flights.length){$("message").textContent="Adicione um voo primeiro.";return}for(let i=0;i<flights.length;i++)await lookup(i)};
+render();
+</script>
+</body>
+</html>
