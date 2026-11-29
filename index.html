@@ -32,7 +32,7 @@
 </main>
 <script>
 const DATA_KEY="nexo_private_data_v2",PROG_KEY="nexo_private_progress_v2",HIST_KEY="nexo_history_v1";
-let trips=[],progress={},history=[];
+let trips=[],progress={},history=[];let bulkSelected=new Set();
 try{trips=JSON.parse(localStorage.getItem(DATA_KEY)||localStorage.getItem("nexo_private_data_v1")||"[]");progress=JSON.parse(localStorage.getItem(PROG_KEY)||localStorage.getItem("nexo_private_progress_v1")||"{}");history=JSON.parse(localStorage.getItem(HIST_KEY)||"[]")}catch(e){}
 const stages=["Aguardando","Localizado","Com bagagem","No transporte"];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -48,31 +48,61 @@ document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>switchTab(b.dataset.t
 function refreshFilters(){let sel=document.getElementById("filter"),old=sel.value;sel.innerHTML='<option value="all">Todos os transportes</option>';trips.forEach(t=>sel.add(new Option("Transporte "+t.id+" · "+(t.destination||t.destino||t.location||"GRU")+" · "+(t.departure||""),t.id)));sel.value=[...sel.options].some(o=>o.value===old)?old:"all";let chosen=sel.value,flightSel=document.getElementById("flightFilter"),oldFlight=flightSel.value,scope=all().filter(p=>chosen==="all"||p.tid===chosen),flights=[...new Set(scope.map(p=>p.flight||"Voo não informado"))].sort();flightSel.innerHTML='<option value="all">Todos os voos</option>';flights.forEach(fl=>flightSel.add(new Option(fl,fl)));flightSel.value=flights.includes(oldFlight)?oldFlight:"all";let call=document.getElementById("callTransport"),cv=call.value;call.innerHTML="";trips.forEach(t=>call.add(new Option("Transporte "+t.id+" · "+(t.departure||""),t.id)));if([...call.options].some(o=>o.value===cv))call.value=cv}function render(){refreshFilters();let q=document.getElementById("search").value.toLocaleLowerCase("pt-BR"),f=document.getElementById("filter").value,flight=document.getElementById("flightFilter").value,ps=all(),shown=ps.filter(p=>(f==="all"||p.tid===f)&&(flight==="all"||(p.flight||"Voo não informado")===flight)&&[p.name,p.nome,p.modality,p.modalidade,p.flight,p.airline,p.companhia].join(" ").toLocaleLowerCase("pt-BR").includes(q));document.getElementById("total").textContent=ps.length;document.getElementById("located").textContent=ps.filter(p=>state(p).stage>=1).length;document.getElementById("present").textContent=ps.filter(p=>state(p).attendance==="present").length;document.getElementById("boarded").textContent=ps.filter(p=>state(p).stage===3).length;document.getElementById("shown").textContent=shown.length+" passageiro(s)";let root=document.getElementById("transports");root.innerHTML="";trips.filter(t=>f==="all"||String(t.id)===f).forEach(t=>{let tps=shown.filter(p=>p.tid===String(t.id));if(!tps.length)return;let card=document.createElement("article");card.className="transport";card.innerHTML='<div class="thead"><div><div class="tname">Transporte '+esc(t.id)+'</div><div class="muted">'+(t.destination||t.destino||t.location||"GRU")+' · '+tps.length+' passageiro(s)</div></div><span class="pill">Saída '+esc(t.departure||"--:--")+'</span></div><div class="people"></div>';let host=card.querySelector(".people"),flights=[...new Set(tps.map(p=>p.flight||"Voo não informado"))];flights.forEach(fl=>{let group=tps.filter(p=>(p.flight||"Voo não informado")===fl),box=document.createElement("div");box.className="flightbox";box.innerHTML='<div class="flighthead"><span class="flightname">✈ '+esc(fl)+'</span><span class="muted">'+group.length+' passageiro(s)</span></div>';group.forEach(p=>box.appendChild(personCard(p)));host.appendChild(box)});root.appendChild(card)});if(!shown.length)root.innerHTML='<div class="empty">Nenhum passageiro encontrado para os filtros selecionados.</div>'}function personCard(p){let s=state(p),i=s.stage||0,e=document.createElement("div");e.className="person";let attendance=s.attendance==="present"?'<span class="chip present">Presente na chamada</span>':s.attendance==="absent"?'<span class="chip absent">Ausente na chamada</span>':'<span class="chip pending">Chamada pendente</span>';e.innerHTML='<div class="pname">'+esc(p.name||p.nome||"Sem nome")+'</div><div class="meta">'+esc(p.modality||p.modalidade||"")+' · '+esc(p.origin||p.origem||"")+' → '+esc(p.destination||p.destino||"")+'<br>Chegada: '+esc(p.arrival||p.chegada||"--")+'</div><div class="chips">'+attendance+'</div><div class="stage">Situação do passageiro</div><div class="stagebuttons">'+stages.map((label,j)=>'<button data-stage="'+j+'" class="'+(j===i?'selected':'')+'">'+(j===3?'🚌 ':'')+label+'</button>').join("")+'</div>';e.querySelectorAll("[data-stage]").forEach(btn=>btn.onclick=()=>{let target=Number(btn.dataset.stage);updatePassenger(p,{stage:target,...(target===3?{attendance:"present"}:{})});if(target===3&&s.stage!==3)addHistory(p,"Embarcado no transporte",p.tid,p.tid);render()});return e}function renderCall(){refreshFilters();let id=document.getElementById("callTransport").value,t=getTrip(id),root=document.getElementById("callList");root.innerHTML="";if(!t){root.innerHTML='<div class="empty">Importe uma lista para iniciar.</div>';return}let ps=all().filter(p=>p.tid===String(id));let flights=[...new Set(ps.map(p=>p.flight))];flights.forEach(fl=>{let box=document.createElement("div");box.className="panel";box.innerHTML="<b>✈ "+esc(fl)+"</b>";ps.filter(p=>p.flight===fl).forEach(p=>{let s=state(p),r=document.createElement("div");r.className="callrow";r.style.padding="9px 0";r.style.borderBottom="1px solid #edf0f4";r.innerHTML='<div><b style="font-size:12px">'+esc(p.name||p.nome)+'</b><div class="muted">'+(s.attendance==="present"?"Presente":s.attendance==="absent"?"Ausente":"Aguardando chamada")+'</div></div><div class="row" style="flex:0 0 auto"><button class="good">Presente</button><button class="danger">Ausente</button></div>';let [yes,no]=r.querySelectorAll("button");yes.onclick=()=>{updatePassenger(p,{attendance:"present"});addHistory(p,"Presença confirmada",p.tid,p.tid);renderCall()};no.onclick=()=>{updatePassenger(p,{attendance:"absent"});addHistory(p,"Ausência registrada",p.tid,p.tid);renderCall()};box.appendChild(r)});root.appendChild(box)});let present=ps.filter(p=>state(p).attendance==="present").length,absent=ps.filter(p=>state(p).attendance==="absent").length,pending=ps.length-present-absent;document.getElementById("callSummary").innerHTML='<span>Presentes: '+present+'</span><span>Ausentes: '+absent+'</span><span>Pendentes: '+pending+'</span>'}
 function renderPending(){
  let root=document.getElementById("pendingList");root.innerHTML="";
- let ps=all().filter(p=>state(p).attendance==="absent");
+ let everyone=all();
+ let quick=document.createElement("section");quick.className="panel";
+ quick.innerHTML='<div class="section" style="margin-top:0"><h2>Remanejamento rápido em lote</h2><span class="muted">'+everyone.length+' passageiros</span></div><div class="notice">Pesquise por nome ou voo, filtre pelo transporte atual, selecione um ou vários passageiros e escolha para onde vão. Funciona nos dois sentidos, inclusive Transporte 2 → Transporte 1.</div><div class="row"><input class="field" id="bulkSearch" placeholder="Buscar nome, voo ou companhia"><select id="bulkSource"><option value="all">Todos os transportes</option></select></div><div class="row" style="margin-top:8px"><select id="bulkTarget"><option value="">Escolha o transporte de destino</option></select><button class="secondary" id="bulkSelectVisible">Selecionar resultados</button></div><div class="row" style="margin-top:8px"><button class="secondary" id="bulkClear">Limpar seleção</button><button class="primary" id="bulkMove">Mover selecionados (0)</button></div><div class="muted" id="bulkCount" style="margin:8px 0">Nenhum passageiro selecionado</div><div id="bulkResults"></div>';
+ root.appendChild(quick);
+ let source=quick.querySelector("#bulkSource"),target=quick.querySelector("#bulkTarget");
+ trips.forEach(t=>{source.add(new Option("Transporte "+t.id+" · "+(t.departure||""),String(t.id)));target.add(new Option("Transporte "+t.id+" · "+(t.departure||""),String(t.id)))});
+ let search=quick.querySelector("#bulkSearch"),results=quick.querySelector("#bulkResults"),move=quick.querySelector("#bulkMove"),count=quick.querySelector("#bulkCount");
+ function drawResults(){
+  let q=search.value.trim().toLocaleLowerCase("pt-BR"),from=source.value;
+  let matches=everyone.filter(p=>(from==="all"||p.tid===from)&&[p.name,p.nome,p.flight,p.airline,p.companhia].join(" ").toLocaleLowerCase("pt-BR").includes(q));
+  results.innerHTML="";
+  matches.forEach(p=>{
+   let s=state(p),row=document.createElement("label");row.style.cssText="display:flex;align-items:center;gap:9px;padding:10px 2px;border-top:1px solid #edf0f4;margin:0;font-size:12px;color:var(--ink)";
+   let cb=document.createElement("input");cb.type="checkbox";cb.checked=bulkSelected.has(p._uid);cb.style.cssText="width:18px;height:18px;flex:0 0 auto";
+   cb.onchange=()=>{if(cb.checked)bulkSelected.add(p._uid);else bulkSelected.delete(p._uid);updateCount()};
+   let txt=document.createElement("span");txt.innerHTML='<b>'+esc(p.name||p.nome||"Sem nome")+'</b><div class="muted">Voo '+esc(p.flight)+' · Transporte '+esc(p.tid)+' · '+esc(s.attendance==="absent"?"Ausente":s.attendance==="present"?"Presente":"Chamada pendente")+'</div>';
+   row.append(cb,txt);results.appendChild(row);
+  });
+  if(!matches.length)results.innerHTML='<div class="empty">Nenhum passageiro encontrado.</div>';
+  updateCount();
+ }
+ function updateCount(){let n=bulkSelected.size;count.textContent=n+" passageiro(s) selecionado(s)";move.textContent="Mover selecionados ("+n+")";move.disabled=n===0||!target.value}
+ search.oninput=drawResults;source.onchange=drawResults;target.onchange=updateCount;
+ quick.querySelector("#bulkSelectVisible").onclick=()=>{let q=search.value.trim().toLocaleLowerCase("pt-BR"),from=source.value;everyone.filter(p=>(from==="all"||p.tid===from)&&[p.name,p.nome,p.flight,p.airline,p.companhia].join(" ").toLocaleLowerCase("pt-BR").includes(q)).forEach(p=>bulkSelected.add(p._uid));drawResults()};
+ quick.querySelector("#bulkClear").onclick=()=>{bulkSelected.clear();drawResults()};
+ move.onclick=()=>{
+  let dest=target.value,chosen=all().filter(p=>bulkSelected.has(p._uid));
+  if(!dest||!chosen.length){alert("Selecione os passageiros e o transporte de destino.");return}
+  if(chosen.some(p=>p.tid===dest)){alert("O destino é igual ao transporte atual de pelo menos um selecionado. Filtre por um único transporte de origem ou remova esses passageiros da seleção.");return}
+  if(!confirm("Mover "+chosen.length+" passageiro(s) para o Transporte "+dest+"?"))return;
+  let moved=0;
+  chosen.forEach(p=>{
+   let sourceTrip=getTrip(p.tid),targetTrip=getTrip(dest);if(!sourceTrip||!targetTrip)return;
+   let pass=sourceTrip.passengers.find(x=>(x._uid||"")===p._uid);if(!pass)return;
+   sourceTrip.passengers=sourceTrip.passengers.filter(x=>(x._uid||"")!==p._uid);
+   targetTrip.passengers.push({...pass});
+   let s=state(p);progress[p._uid]={...s,attendance:"pending"};
+   addHistory(p,"Remanejado",p.tid,String(targetTrip.id),"Remanejamento em lote");
+   bulkSelected.delete(p._uid);moved++;
+  });
+  save();render();renderPending();alert(moved+" passageiro(s) movido(s) para o Transporte "+dest+". A chamada ficou pendente para confirmação.");
+ };
+ drawResults();
+ let absent=everyone.filter(p=>state(p).attendance==="absent");
  let absentSection=document.createElement("section");
- absentSection.innerHTML='<div class="section"><h2>Ausentes aguardando remanejamento</h2><span class="muted">'+ps.length+' passageiro(s)</span></div>';
- if(!ps.length)absentSection.insertAdjacentHTML("beforeend",'<div class="empty">Nenhum passageiro ausente aguardando remanejamento.</div>');
- ps.forEach(p=>{
+ absentSection.innerHTML='<div class="section"><h2>Ausentes aguardando remanejamento</h2><span class="muted">'+absent.length+' passageiro(s)</span></div>';
+ if(!absent.length)absentSection.insertAdjacentHTML("beforeend",'<div class="empty">Nenhum passageiro ausente aguardando remanejamento.</div>');
+ absent.forEach(p=>{
   let suggest=nextTrip(p.tid),box=document.createElement("div");box.className="panel";
-  box.innerHTML='<b>'+esc(p.name||p.nome)+'</b><div class="meta">Voo '+esc(p.flight)+' · Transporte atual: '+esc(p.tid)+'</div><div class="notice">'+(suggest?'Sugestão automática: Transporte '+esc(suggest.id)+' · '+esc(suggest.departure||""):'Não há próximo transporte cadastrado. Escolha outro manualmente.')+'</div><div class="row"><select class="destination"></select><button class="primary confirm">Confirmar remanejamento</button></div>';
+  box.innerHTML='<b>'+esc(p.name||p.nome)+'</b><div class="meta">Voo '+esc(p.flight)+' · Transporte atual: '+esc(p.tid)+'</div><div class="notice">'+(suggest?'Sugestão automática: Transporte '+esc(suggest.id)+' · '+esc(suggest.departure||""):'Não há próximo transporte cadastrado. Você também pode usar o remanejamento em lote acima.')+'</div><div class="row"><select class="destination"></select><button class="primary confirm">Confirmar remanejamento</button></div>';
   let sel=box.querySelector("select");trips.filter(t=>String(t.id)!==p.tid).forEach(t=>sel.add(new Option("Transporte "+t.id+" · "+(t.departure||""),t.id)));if(suggest)sel.value=suggest.id;
   box.querySelector(".confirm").onclick=()=>movePassenger(p,sel.value,"Ausente na chamada; remanejado para outro transporte");
   absentSection.appendChild(box);
  });
  root.appendChild(absentSection);
- let movable=all().filter(p=>state(p).attendance!=="absent");
- let moveSection=document.createElement("section");
- moveSection.innerHTML='<div class="section"><h2>Remanejamento antecipado</h2><span class="muted">'+movable.length+' passageiro(s)</span></div><div class="notice">Use quando um voo chegar mais cedo e o passageiro puder sair em um transporte anterior. Exemplo: Transporte 2 → Transporte 1. A chamada do novo transporte ficará pendente para confirmar a presença.</div>';
- if(!movable.length)moveSection.insertAdjacentHTML("beforeend",'<div class="empty">Nenhum passageiro disponível para remanejamento antecipado.</div>');
- movable.forEach(p=>{
-  let box=document.createElement("div");box.className="panel";
-  box.innerHTML='<b>'+esc(p.name||p.nome)+'</b><div class="meta">Voo '+esc(p.flight)+' · Está no Transporte '+esc(p.tid)+' · '+esc(stages[state(p).stage]||stages[0])+'</div><div class="row"><select class="destination" aria-label="Novo transporte"></select><button class="primary confirm">Mover passageiro</button></div>';
-  let sel=box.querySelector("select");trips.filter(t=>String(t.id)!==p.tid).forEach(t=>sel.add(new Option("Transporte "+t.id+" · "+(t.departure||""),t.id)));
-  if(!sel.options.length){sel.add(new Option("Nenhum outro transporte disponível",""));sel.disabled=true;box.querySelector("button").disabled=true}
-  box.querySelector(".confirm").onclick=()=>movePassenger(p,sel.value,"Remanejamento antecipado por chegada adiantada do voo");
-  moveSection.appendChild(box);
- });
- root.appendChild(moveSection);
 }
 function movePassenger(p,targetId,detail){
  let target=getTrip(targetId),source=getTrip(p.tid);
